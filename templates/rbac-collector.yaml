@@ -1,0 +1,74 @@
+{{- if .Values.serviceAccounts.collector.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccounts.collector.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+automountServiceAccountToken: {{ .Values.serviceAccounts.collector.automountToken }}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Values.serviceAccounts.collector.name }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+rules:
+# TODO: These are probably too large - refine.
+- apiGroups: [""]
+  resources:
+    - pods
+    - pods/status
+    - nodes
+    - nodes/proxy
+    - nodes/metrics
+    - nodes/spec
+    - services
+    - endpoints
+    - events
+    - namespaces
+    - namespaces/status
+    - replicationcontrollers
+    - replicationcontrollers/status
+    - resourcequotas
+  verbs: [get, watch, list]
+- apiGroups: [networking.k8s.io]
+  resources: [ingresses]
+  verbs: [get, watch, list]
+- apiGroups: [apps]
+  resources: [daemonsets, deployments, replicasets, statefulsets]
+  verbs: [get, list, watch]
+- apiGroups: [extensions]
+  resources: [daemonsets, deployments, replicasets]
+  verbs: [get, list, watch]
+- apiGroups: [batch]
+  resources: [jobs, cronjobs]
+  verbs: [get, list, watch]
+- apiGroups: [autoscaling]
+  resources: [horizontalpodautoscalers]
+  verbs: [get, list, watch]
+- nonResourceURLs: [/metrics, /metrics/cadvisor]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Values.serviceAccounts.collector.name }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.serviceAccounts.collector.name }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: ClusterRole
+  name: {{ .Values.serviceAccounts.collector.name }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

@@ -1,0 +1,63 @@
+{{- if .Values.targetAllocator.enabled }}
+# Standalone TargetAllocator CR. Unlike the embedded spec.targetAllocator,
+# this CRD exposes volumes/volumeMounts, which lets us project the SA token
+# manually and keep automountServiceAccountToken: false on the SA. The
+# collector links to it via the opentelemetry.io/target-allocator label; the
+# operator rewrites the collector's prometheus receiver to point at the
+# {{ .Values.collector.name }}-targetallocator service automatically.
+apiVersion: opentelemetry.io/v1alpha1
+kind: TargetAllocator
+metadata:
+  name: {{ .Values.collector.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+spec:
+  serviceAccount: {{ .Values.serviceAccounts.targetAllocator.name }}
+  {{- with .Values.targetAllocator.image }}
+  image: {{ . }}
+  {{- end }}
+  {{- with .Values.targetAllocator.imagePullPolicy }}
+  imagePullPolicy: {{ . }}
+  {{- end }}
+  {{- with .Values.targetAllocator.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.targetAllocator.podSecurityContext }}
+  podSecurityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.targetAllocator.priorityClassName }}
+  priorityClassName: {{ . }}
+  {{- end }}
+  allocationStrategy: {{ .Values.targetAllocator.allocationStrategy }}
+  replicas: {{ .Values.targetAllocator.replicas }}
+  {{- with .Values.targetAllocator.podDisruptionBudget }}
+  podDisruptionBudget:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  prometheusCR:
+    enabled: {{ .Values.targetAllocator.prometheusCR.enabled }}
+    scrapeInterval: {{ .Values.targetAllocator.prometheusCR.scrapeInterval }}
+    podMonitorSelector: {}
+    serviceMonitorSelector: {}
+  {{- with .Values.targetAllocator.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.targetAllocator.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.targetAllocator.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if not .Values.serviceAccounts.targetAllocator.automountToken }}
+  volumeMounts:
+    {{- include "log-metrics.saTokenMount" . | nindent 4 }}
+  volumes:
+    {{- include "log-metrics.saTokenVolume" . | nindent 4 }}
+  {{- end }}
+{{- end }}

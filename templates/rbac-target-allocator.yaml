@@ -1,0 +1,70 @@
+{{- if .Values.targetAllocator.enabled }}
+{{- if .Values.serviceAccounts.targetAllocator.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccounts.targetAllocator.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+# When automountToken is false, the TargetAllocator CR projects a short-lived
+# bound token itself (spec.volumes[sa-token]). This requires an operator that
+# ships the standalone TargetAllocator CRD; the embedded spec.targetAllocator
+# exposes no volumes field.
+automountServiceAccountToken: {{ .Values.serviceAccounts.targetAllocator.automountToken }}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Values.serviceAccounts.targetAllocator.name }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources:
+    - pods
+    - nodes
+    - nodes/proxy
+    - services
+    - endpoints
+    - configmaps
+    - secrets
+    - namespaces
+  verbs: [get, watch, list]
+- apiGroups: [apps]
+  resources: [statefulsets, services, endpoints]
+  verbs: [get, watch, list]
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [get, watch, list]
+- apiGroups: [networking.k8s.io]
+  resources: [ingresses]
+  verbs: [get, watch, list]
+- apiGroups: [monitoring.coreos.com]
+  resources: [servicemonitors, podmonitors]
+  verbs: [get, watch, list]
+- nonResourceURLs: [/metrics]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Values.serviceAccounts.targetAllocator.name }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.serviceAccounts.targetAllocator.name }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: ClusterRole
+  name: {{ .Values.serviceAccounts.targetAllocator.name }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}

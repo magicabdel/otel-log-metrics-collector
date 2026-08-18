@@ -1,0 +1,285 @@
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: {{ .Values.collector.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+    {{- if .Values.targetAllocator.enabled }}
+    # Links this collector to the standalone TargetAllocator CR.
+    opentelemetry.io/target-allocator: {{ .Values.collector.name }}
+    {{- end }}
+spec:
+  env:
+    - name: GOMEMLIMIT
+      value: "{{ int (mulf (float64 .Values.collector.memoryLimitMib) .Values.collector.gomemlimitRatio) }}MiB"
+    - name: OTLP_ENDPOINT
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Values.otlpSecretName }}
+          key: OTLP_ENDPOINT
+    - name: OTLP_USERNAME
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Values.otlpSecretName }}
+          key: OTLP_USERNAME
+    - name: OTLP_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Values.otlpSecretName }}
+          key: OTLP_PASSWORD
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+
+  mode: {{ .Values.collector.mode }}
+  serviceAccount: {{ .Values.serviceAccounts.collector.name }}
+  {{- with .Values.collector.image }}
+  image: {{ . }}
+  {{- end }}
+  {{- with .Values.collector.imagePullPolicy }}
+  imagePullPolicy: {{ . }}
+  {{- end }}
+  {{- with .Values.collector.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.collector.podSecurityContext }}
+  podSecurityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.collector.priorityClassName }}
+  priorityClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.collector.podDisruptionBudget }}
+  podDisruptionBudget:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with .Values.collector.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  volumeMounts:
+    - mountPath: /var/log/pods
+      name: varlogpods
+      readOnly: true
+    - name: hostfs
+      mountPath: /hostfs
+      readOnly: true
+      mountPropagation: HostToContainer
+    {{- if not .Values.serviceAccounts.collector.automountToken }}
+    {{- include "log-metrics.saTokenMount" . | nindent 4 }}
+    {{- end }}
+  volumes:
+    - hostPath:
+        path: /var/log/pods
+        type: ""
+      name: varlogpods
+    - name: hostfs
+      hostPath:
+        path: /
+    {{- if not .Values.serviceAccounts.collector.automountToken }}
+    # The collector SA sets automountServiceAccountToken: false, so project a
+    # short-lived bound token at the standard path that in-cluster config
+    # (kubeletstats auth_type: kubeConfig, and the prometheus receiver's
+    # target_allocator client) expects.
+    {{- include "log-metrics.saTokenVolume" . | nindent 4 }}
+    {{- end }}
+
+  resources:
+    {{- toYaml .Values.collector.resources | nindent 4 }}
+    limits:
+      memory: "{{ .Values.collector.memoryLimitMib }}Mi"
+
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      basicauth/client:
+        client_auth:
+          username: "${OTLP_USERNAME}"
+          password: "${OTLP_PASSWORD}"
+
+    receivers:
+      hostmetrics:
+        root_path: /hostfs
+        collection_interval: {{ .Values.collector.hostmetricsInterval }}
+        scrapers:
+          cpu:
+            metrics:
+              system.cpu.utilization:
+                enabled: true
+              system.cpu.time:
+                enabled: true
+          disk:
+            metrics:
+              system.disk.io:
+                enabled: true
+              system.disk.io_time:
+                enabled: true
+              system.disk.operations:
+                enabled: true
+              system.disk.pending_operations:
+                enabled: true
+              system.disk.operation_time:
+                enabled: true
+          memory:
+            metrics:
+              system.memory.usage:
+                enabled: true
+              system.memory.utilization:
+                enabled: true
+          load:
+            metrics:
+              system.cpu.load_average.1m:
+                enabled: true
+              system.cpu.load_average.5m:
+                enabled: true
+              system.cpu.load_average.15m:
+                enabled: true
+          network:
+            metrics:
+              system.network.connections:
+                enabled: true
+              system.network.packets:
+                enabled: true
+              system.network.errors:
+                enabled: true
+              system.network.io:
+                enabled: true
+      kubeletstats:
+        collection_interval: {{ .Values.collector.kubeletstatsInterval }}
+        auth_type: "kubeConfig"
+        insecure_skip_verify: true
+        endpoint: "${env:K8S_NODE_NAME}:10250"
+        metrics:
+          container.cpu.usage:
+            enabled: true
+          k8s.pod.uptime:
+            enabled: true
+          k8s.pod.memory_limit_utilization:
+            enabled: true
+      filelog:
+        include:
+        - /var/log/pods/*/*/*.log
+        - /var/log/*.log
+        include_file_name: false
+        include_file_path: true
+        start_at: end
+        operators:
+        - id: container-parser
+          max_log_size: 102400
+          type: container
+        {{- with .Values.collector.logFilterExpr }}
+        - type: filter
+          expr: {{ . | quote }}
+        {{- end }}
+        retry_on_failure:
+          enabled: true
+          max_elapsed_time: 1m
+          max_interval: 10s
+
+      prometheus:
+        config:
+          global:
+            evaluation_interval: {{ .Values.collector.prometheusScrapeInterval }}
+            scrape_interval: {{ .Values.collector.prometheusScrapeInterval }}
+            scrape_timeout: {{ .Values.collector.prometheusScrapeInterval }}
+          scrape_configs:
+          - job_name: otel-collector
+            static_configs:
+            - targets:
+              - 'localhost:8888'
+        {{- if .Values.targetAllocator.enabled }}
+        # Rewritten by the operator to the TargetAllocator CR's service; kept
+        # here for transparency.
+        target_allocator:
+          endpoint: http://{{ .Values.collector.name }}-targetallocator
+          interval: 30s
+          collector_id: "${POD_NAME}"
+        {{- end }}
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 30
+      batch:
+        send_batch_max_size: {{ .Values.collector.batch.sendBatchMaxSize }}
+        send_batch_size: {{ .Values.collector.batch.sendBatchSize }}
+        timeout: {{ .Values.collector.batch.timeout }}
+      resource/cluster:
+        attributes:
+        - key: "environment"
+          value: {{ required "Set .Values.environment (e.g. --set environment=prod)" .Values.environment | quote }}
+          action: insert
+      resource/loki:
+        attributes:
+        - key: "namespace"
+          from_attribute: k8s.namespace.name
+          action: insert
+        - key: "pod"
+          from_attribute: k8s.pod.name
+          action: insert
+        - key: "container"
+          from_attribute: k8s.container.name
+          action: insert
+        - action: insert
+          key: loki.resource.labels
+          value: environment,namespace,pod,container
+
+    exporters:
+      otlphttp:
+        endpoint: "${OTLP_ENDPOINT}"
+        auth:
+          authenticator: basicauth/client
+      {{- if .Values.collector.debugExporter }}
+      debug: {}
+      {{- end }}
+
+    service:
+      extensions:
+      - basicauth/client
+      - health_check
+      pipelines:
+        logs:
+          exporters:
+          - otlphttp
+          {{- if .Values.collector.debugExporter }}
+          - debug
+          {{- end }}
+          processors:
+          - memory_limiter
+          - batch
+          - resource/cluster
+          - resource/loki
+          receivers:
+          - filelog
+        metrics:
+          exporters:
+          - otlphttp
+          {{- if .Values.collector.debugExporter }}
+          - debug
+          {{- end }}
+          processors:
+          - memory_limiter
+          - batch
+          - resource/cluster
+          receivers:
+          - prometheus
+        metrics/2:
+          exporters:
+          - otlphttp
+          {{- if .Values.collector.debugExporter }}
+          - debug
+          {{- end }}
+          processors:
+          - memory_limiter
+          - batch
+          - resource/cluster
+          receivers:
+          - hostmetrics
+          - kubeletstats

@@ -1,0 +1,110 @@
+# -- Environment name injected as the `environment` resource attribute on all
+# telemetry. REQUIRED - the chart refuses to render without it.
+environment: ""
+
+# -- Name of the secret holding OTLP_ENDPOINT / OTLP_USERNAME / OTLP_PASSWORD.
+otlpSecretName: opentelemetry-credentials
+
+# -- Pull secrets, applied to BOTH service accounts (pods inherit them).
+# The OTel CRs expose no spec.imagePullSecrets - the SA is the supported path,
+# so this has no effect on SAs the chart does not create (create: false).
+# Format: [{name: my-registry-secret}]
+imagePullSecrets: []
+
+rbac:
+  # -- Create ClusterRoles and ClusterRoleBindings.
+  create: true
+
+serviceAccounts:
+  collector:
+    create: true
+    name: logs-metrics-collector
+    # -- Keep false: the collector projects a short-lived bound token itself
+    # (see tokenProjection). Setting true reverts to the legacy automount.
+    automountToken: false
+  targetAllocator:
+    create: true
+    name: target-allocator
+    # -- Keep false ONLY with operators that ship the standalone
+    # TargetAllocator CRD (>= ~0.110). The embedded spec.targetAllocator has no
+    # volumes field, so on older operators the TA pod would get no credentials.
+    automountToken: false
+
+tokenProjection:
+  # -- Lifetime of the projected service account token. kubelet auto-rotates.
+  expirationSeconds: 3607
+
+collector:
+  name: otel-collector
+  mode: daemonset
+  # -- Collector image. NOTE: deliberately the CONTRIB distro, not the
+  # operator's built-in default (ghcr.io/.../opentelemetry-collector, core):
+  # this chart's config needs contrib-only components (hostmetrics,
+  # kubeletstats, filelog, basicauth). Keep the tag in sync with the operator
+  # version (Chart.yaml appVersion). Set to "" to fall back to the operator
+  # default - which will NOT start with this config.
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.158.0
+  imagePullPolicy: ""
+  # -- Container-level securityContext for the collector container.
+  securityContext: {}
+  # -- Pod-level securityContext for collector pods.
+  podSecurityContext: {}
+  # -- Priority class for collector pods. "" omits the field (cluster default
+  # priority). Consider "system-node-critical" or a custom PriorityClass in
+  # production so telemetry pods survive node-pressure eviction - the logs you
+  # lose otherwise are usually the ones explaining the incident.
+  priorityClassName: ""
+  # -- Container memory limit (Mi). GOMEMLIMIT is derived from this.
+  memoryLimitMib: 1200
+  # -- Fraction of the memory limit given to GOMEMLIMIT.
+  gomemlimitRatio: 0.8
+  resources:
+    requests:
+      memory: 500Mi
+      cpu: 200m
+  podDisruptionBudget:
+    maxUnavailable: 1
+  # -- Drop log lines matching this expr (OTTL/expr filter in filelog).
+  logFilterExpr: 'body matches "PassthroughCluster"'
+  # -- Enable the debug exporter alongside otlphttp.
+  debugExporter: true
+  hostmetricsInterval: 10s
+  kubeletstatsInterval: 20s
+  prometheusScrapeInterval: 60s
+  batch:
+    sendBatchSize: 10000
+    sendBatchMaxSize: 60000
+    timeout: 1s
+  tolerations: []
+    # - {effect: NoSchedule, key: usage, operator: Equal, value: default}
+
+targetAllocator:
+  # -- Deploy the TargetAllocator CR (plus its SA/RBAC) and link the collector
+  # to it. When false, the prometheus receiver only scrapes its static config
+  # (collector self-metrics) - no ServiceMonitor/PodMonitor discovery.
+  enabled: true
+  replicas: 1
+  # -- Target-allocator image. Matches the operator's built-in default for
+  # v0.158.0 (pinned here so upgrades are explicit). "" = operator default.
+  image: ghcr.io/open-telemetry/opentelemetry-operator/target-allocator:0.158.0
+  imagePullPolicy: ""
+  # -- Container-level securityContext for the TA container.
+  securityContext: {}
+  # -- Pod-level securityContext for TA pods.
+  podSecurityContext: {}
+  # -- Priority class for TA pods. "" omits the field (cluster default).
+  priorityClassName: ""
+  allocationStrategy: per-node
+  podDisruptionBudget:
+    maxUnavailable: 1
+  prometheusCR:
+    enabled: true
+    scrapeInterval: 30s
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1200Mi
+    limits:
+      memory: 3000Mi
+  nodeSelector: {}
+  tolerations: []
