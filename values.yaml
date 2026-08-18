@@ -2,8 +2,21 @@
 # telemetry. REQUIRED - the chart refuses to render without it.
 environment: ""
 
-# -- Name of the secret holding OTLP_ENDPOINT / OTLP_USERNAME / OTLP_PASSWORD.
-otlpSecretName: opentelemetry-credentials
+otlp:
+  # -- Use an existing secret containing OTLP_ENDPOINT (+ OTLP_USERNAME /
+  # OTLP_PASSWORD when basicAuth is true). Takes precedence over the inline
+  # values below. RECOMMENDED in production - values files tend to end up in
+  # git, and inline credentials are also stored in the Helm release secret.
+  existingSecret: ""
+  # -- OTLP endpoint URL; when existingSecret is empty the chart creates a
+  # secret from these inline values. REQUIRED unless existingSecret is set.
+  endpoint: ""
+  # -- Authenticate with basic auth. When false, no username/password is
+  # needed and telemetry is sent unauthenticated (e.g. in-cluster or
+  # mTLS-fronted endpoints).
+  basicAuth: false
+  username: ""
+  password: ""
 
 # -- Pull secrets, applied to BOTH service accounts (pods inherit them).
 # The OTel CRs expose no spec.imagePullSecrets - the SA is the supported path,

@@ -35,3 +35,15 @@ config keeps working unchanged.
   mountPath: /var/run/secrets/kubernetes.io/serviceaccount
   readOnly: true
 {{- end }}
+
+{{/*
+Name of the secret holding the OTLP credentials: the user-provided existing
+secret, or the chart-managed one built from inline otlp.* values.
+*/}}
+{{- define "log-metrics.otlpSecretName" -}}
+{{- if .Values.otlp.existingSecret -}}
+{{ .Values.otlp.existingSecret }}
+{{- else -}}
+{{ printf "%s-otlp" .Release.Name }}
+{{- end -}}
+{{- end }}

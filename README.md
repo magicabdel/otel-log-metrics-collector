@@ -8,13 +8,17 @@ projected service account tokens.
 
 - opentelemetry-operator **>= v0.158.0 bundle** (or any version shipping and
   reconciling the standalone `targetallocators.opentelemetry.io` CRD).
-- A secret (default `opentelemetry-credentials`) in the release namespace with
-  `OTLP_ENDPOINT`, `OTLP_USERNAME`, `OTLP_PASSWORD`.
+- An OTLP endpoint: either set `otlp.endpoint` inline (the chart creates the
+  secret) or point `otlp.existingSecret` at a secret in the release namespace
+  containing `OTLP_ENDPOINT` (+ `OTLP_USERNAME`/`OTLP_PASSWORD` when
+  `otlp.basicAuth: true`).
 
 ## Install
 
 ```sh
-helm install otel ./chart -n otel --create-namespace --set environment=prod
+helm install otel ./chart -n otel --create-namespace \
+  --set environment=prod \
+  --set otlp.existingSecret=opentelemetry-credentials --set otlp.basicAuth=true
 ```
 
 ## Notable values
@@ -22,7 +26,9 @@ helm install otel ./chart -n otel --create-namespace --set environment=prod
 | Value | Default | Notes |
 |---|---|---|
 | `environment` | — | **Required.** Resource attribute on all telemetry. |
-| `otlpSecretName` | `opentelemetry-credentials` | OTLP credentials secret. |
+| `otlp.existingSecret` | `""` | Existing secret with `OTLP_ENDPOINT` (+ user/pass keys). Takes precedence over inline values. **Recommended in production** - inline credentials live in values files and the Helm release secret. |
+| `otlp.endpoint` | `""` | Inline endpoint; chart creates secret `<release>-otlp`. Required unless `existingSecret` is set. |
+| `otlp.basicAuth` | `false` | When `true`, requires `otlp.username`/`otlp.password` (or the keys in the existing secret) and wires the basicauth extension into the exporter. |
 | `imagePullSecrets` | `[]` | Applied to **both service accounts** (the OTel CRs have no `spec.imagePullSecrets`; pods inherit from the SA). No effect on SAs with `create: false`. |
 | `collector.image` | `ghcr.io/.../opentelemetry-collector-contrib:0.158.0` | Deliberately the **contrib** distro - the operator's core default lacks hostmetrics/kubeletstats/filelog/basicauth and won't start with this config. |
 | `targetAllocator.image` | `ghcr.io/.../target-allocator:0.158.0` | Operator's built-in default for v0.158.0, pinned explicitly. |

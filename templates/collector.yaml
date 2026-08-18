@@ -16,18 +16,20 @@ spec:
     - name: OTLP_ENDPOINT
       valueFrom:
         secretKeyRef:
-          name: {{ .Values.otlpSecretName }}
+          name: {{ include "log-metrics.otlpSecretName" . }}
           key: OTLP_ENDPOINT
+    {{- if .Values.otlp.basicAuth }}
     - name: OTLP_USERNAME
       valueFrom:
         secretKeyRef:
-          name: {{ .Values.otlpSecretName }}
+          name: {{ include "log-metrics.otlpSecretName" . }}
           key: OTLP_USERNAME
     - name: OTLP_PASSWORD
       valueFrom:
         secretKeyRef:
-          name: {{ .Values.otlpSecretName }}
+          name: {{ include "log-metrics.otlpSecretName" . }}
           key: OTLP_PASSWORD
+    {{- end }}
     - name: K8S_NODE_NAME
       valueFrom:
         fieldRef:
@@ -98,10 +100,12 @@ spec:
     extensions:
       health_check:
         endpoint: 0.0.0.0:13133
+      {{- if .Values.otlp.basicAuth }}
       basicauth/client:
         client_auth:
           username: "${OTLP_USERNAME}"
           password: "${OTLP_PASSWORD}"
+      {{- end }}
 
     receivers:
       hostmetrics:
@@ -234,15 +238,19 @@ spec:
     exporters:
       otlphttp:
         endpoint: "${OTLP_ENDPOINT}"
+        {{- if .Values.otlp.basicAuth }}
         auth:
           authenticator: basicauth/client
+        {{- end }}
       {{- if .Values.collector.debugExporter }}
       debug: {}
       {{- end }}
 
     service:
       extensions:
+      {{- if .Values.otlp.basicAuth }}
       - basicauth/client
+      {{- end }}
       - health_check
       pipelines:
         logs:
