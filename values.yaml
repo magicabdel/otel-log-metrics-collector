@@ -77,6 +77,15 @@ collector:
       cpu: 200m
   podDisruptionBudget:
     maxUnavailable: 1
+  # -- Collect pod logs via the filelog receiver. Requires a read-only
+  # hostPath mount of /var/log/pods - blocked by some admission policies
+  # (e.g. Azure Policy k8sazurev3hostfilesystem); see README.
+  logsCollection:
+    enabled: true
+  # -- Collect node metrics via the hostmetrics receiver. Requires a read-only
+  # hostPath mount of / - same admission-policy caveat as logsCollection.
+  hostMetrics:
+    enabled: true
   # -- Drop log lines matching this expr (OTTL/expr filter in filelog).
   logFilterExpr: 'body matches "PassthroughCluster"'
   # -- Enable the debug exporter alongside otlphttp.

@@ -39,10 +39,32 @@ helm install otel ./chart -n otel --create-namespace \
 | `collector.tolerations` | site-specific list | Override per cluster. |
 | `collector.logFilterExpr` | `body matches "PassthroughCluster"` | Set to `""` to disable log filtering. |
 | `collector.debugExporter` | `true` | Disable in production to reduce noise. |
+| `collector.logsCollection.enabled` / `collector.hostMetrics.enabled` | `true` | Each `true` requires a read-only hostPath (`/var/log/pods` / `/`). Set `false` on clusters whose admission policies block hostPath; kubeletstats + prometheus metrics keep working without any hostPath. |
 | `targetAllocator.enabled` | `true` | When `false`: no TargetAllocator CR, SA or RBAC; the collector drops the TA label and the `target_allocator` receiver config, so prometheus only scrapes collector self-metrics (no ServiceMonitor/PodMonitor discovery). |
 | `targetAllocator.replicas` | `1` | Per-node allocation strategy. |
 | `collector.priorityClassName` / `targetAllocator.priorityClassName` | `""` | Empty omits the field. Consider `system-node-critical` (collector) in production so telemetry survives node-pressure eviction. |
 | `rbac.create` | `true` | ClusterRoles/Bindings (names = SA names; override SA names to install to several namespaces in one cluster). |
+
+## Restrictive admission policies (Azure Policy / Gatekeeper, PSA, Kyverno)
+
+Two common policies affect this chart:
+
+**Block automounting of SA tokens** (e.g. Azure `k8sazurev2blockautomounttoken`):
+the chart already sets `automountServiceAccountToken: false` on both
+ServiceAccounts and projects short-lived bound tokens instead - a stronger
+posture than the policy enforces. However, this template flags pods whose
+*pod-level* field is unset, and the OpenTelemetry CRDs expose no way to set
+it (verified through operator v0.158.0). Exempt the release namespace from
+that policy assignment.
+
+**Block hostPath volumes** (e.g. Azure `k8sazurev3hostfilesystem`): pod log
+collection inherently requires reading `/var/log/pods` from the node - the
+same requirement as fluent-bit, promtail, or Azure's own ama-logs agent.
+Either allow the paths read-only in the policy parameters
+(`/var/log/pods` for logs, `/` for hostmetrics), exempt the namespace, or
+disable the features (`collector.logsCollection.enabled=false`,
+`collector.hostMetrics.enabled=false`) - the chart then renders no hostPath
+volumes at all and cluster metrics via kubeletstats/prometheus still work.
 
 ## How the target allocator is wired
 

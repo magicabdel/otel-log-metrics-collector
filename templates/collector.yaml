@@ -64,25 +64,34 @@ spec:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 
+  {{- if or .Values.collector.logsCollection.enabled .Values.collector.hostMetrics.enabled (not .Values.serviceAccounts.collector.automountToken) }}
   volumeMounts:
+    {{- if .Values.collector.logsCollection.enabled }}
     - mountPath: /var/log/pods
       name: varlogpods
       readOnly: true
+    {{- end }}
+    {{- if .Values.collector.hostMetrics.enabled }}
     - name: hostfs
       mountPath: /hostfs
       readOnly: true
       mountPropagation: HostToContainer
+    {{- end }}
     {{- if not .Values.serviceAccounts.collector.automountToken }}
     {{- include "log-metrics.saTokenMount" . | nindent 4 }}
     {{- end }}
   volumes:
+    {{- if .Values.collector.logsCollection.enabled }}
     - hostPath:
         path: /var/log/pods
         type: ""
       name: varlogpods
+    {{- end }}
+    {{- if .Values.collector.hostMetrics.enabled }}
     - name: hostfs
       hostPath:
         path: /
+    {{- end }}
     {{- if not .Values.serviceAccounts.collector.automountToken }}
     # The collector SA sets automountServiceAccountToken: false, so project a
     # short-lived bound token at the standard path that in-cluster config
@@ -90,6 +99,7 @@ spec:
     # target_allocator client) expects.
     {{- include "log-metrics.saTokenVolume" . | nindent 4 }}
     {{- end }}
+  {{- end }}
 
   resources:
     {{- toYaml .Values.collector.resources | nindent 4 }}
@@ -108,6 +118,7 @@ spec:
       {{- end }}
 
     receivers:
+      {{- if .Values.collector.hostMetrics.enabled }}
       hostmetrics:
         root_path: /hostfs
         collection_interval: {{ .Values.collector.hostmetricsInterval }}
@@ -154,6 +165,7 @@ spec:
                 enabled: true
               system.network.io:
                 enabled: true
+      {{- end }}
       kubeletstats:
         collection_interval: {{ .Values.collector.kubeletstatsInterval }}
         auth_type: "kubeConfig"
@@ -166,10 +178,10 @@ spec:
             enabled: true
           k8s.pod.memory_limit_utilization:
             enabled: true
+      {{- if .Values.collector.logsCollection.enabled }}
       filelog:
         include:
         - /var/log/pods/*/*/*.log
-        - /var/log/*.log
         include_file_name: false
         include_file_path: true
         start_at: end
@@ -185,6 +197,7 @@ spec:
           enabled: true
           max_elapsed_time: 1m
           max_interval: 10s
+      {{- end }}
 
       prometheus:
         config:
@@ -220,6 +233,7 @@ spec:
         - key: "environment"
           value: {{ required "Set .Values.environment (e.g. --set environment=prod)" .Values.environment | quote }}
           action: insert
+      {{- if .Values.collector.logsCollection.enabled }}
       resource/loki:
         attributes:
         - key: "namespace"
@@ -234,6 +248,7 @@ spec:
         - action: insert
           key: loki.resource.labels
           value: environment,namespace,pod,container
+      {{- end }}
 
     exporters:
       otlphttp:
@@ -253,6 +268,7 @@ spec:
       {{- end }}
       - health_check
       pipelines:
+        {{- if .Values.collector.logsCollection.enabled }}
         logs:
           exporters:
           - otlphttp
@@ -266,6 +282,7 @@ spec:
           - resource/loki
           receivers:
           - filelog
+        {{- end }}
         metrics:
           exporters:
           - otlphttp
@@ -289,5 +306,7 @@ spec:
           - batch
           - resource/cluster
           receivers:
+          {{- if .Values.collector.hostMetrics.enabled }}
           - hostmetrics
+          {{- end }}
           - kubeletstats
