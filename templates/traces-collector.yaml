@@ -1,0 +1,172 @@
+{{- if .Values.tracesCollector.enabled }}
+{{- $t := .Values.tracesCollector }}
+{{- $rcv := $t.receivers.otlp }}
+{{- if not (or $rcv.grpc.enabled $rcv.http.enabled) }}{{ fail "tracesCollector.receivers.otlp: enable grpc and/or http" }}{{ end }}
+# Traces collector: applications send OTLP traces to
+#   {{ $t.name }}-collector.{{ .Release.Namespace }}.svc:4317 (gRPC) / :4318 (HTTP)
+# and they are forwarded to backends.traces (Tempo).
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: {{ $t.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+spec:
+  mode: {{ $t.mode }}
+  {{- if not $t.autoscaler }}
+  replicas: {{ $t.replicas }}
+  {{- end }}
+  {{- with $t.autoscaler }}
+  autoscaler:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  serviceAccount: {{ .Values.serviceAccounts.tracesCollector.name }}
+  {{- with $t.image }}
+  image: {{ . }}
+  {{- end }}
+  {{- with $t.imagePullPolicy }}
+  imagePullPolicy: {{ . }}
+  {{- end }}
+  {{- with $t.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $t.podSecurityContext }}
+  podSecurityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $t.priorityClassName }}
+  priorityClassName: {{ . }}
+  {{- end }}
+  {{- with $t.podDisruptionBudget }}
+  podDisruptionBudget:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $t.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $t.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  env:
+    - name: GOMEMLIMIT
+      value: "{{ int (mulf (float64 $t.memoryLimitMib) $t.gomemlimitRatio) }}MiB"
+    {{- include "log-metrics.otlpEnv" . | nindent 4 }}
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+
+  {{- if not .Values.serviceAccounts.tracesCollector.automountToken }}
+  # SA has automountServiceAccountToken: false: project a short-lived bound token
+  # at the standard path for the k8sattributes processor (in-cluster config).
+  volumeMounts:
+    {{- include "log-metrics.saTokenMount" . | nindent 4 }}
+  volumes:
+    {{- include "log-metrics.saTokenVolume" . | nindent 4 }}
+  {{- end }}
+
+  resources:
+    {{- toYaml $t.resources | nindent 4 }}
+    limits:
+      memory: "{{ $t.memoryLimitMib }}Mi"
+
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      {{- include "log-metrics.basicAuthExtension" . | nindent 6 }}
+
+    receivers:
+      otlp:
+        protocols:
+          {{- if $rcv.grpc.enabled }}
+          grpc:
+            endpoint: {{ $rcv.grpc.endpoint }}
+          {{- end }}
+          {{- if $rcv.http.enabled }}
+          http:
+            endpoint: {{ $rcv.http.endpoint }}
+          {{- end }}
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      {{- if $t.k8sAttributes.enabled }}
+      k8sattributes:
+        auth_type: serviceAccount
+        passthrough: false
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.ip
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.uid
+          - sources:
+              - from: connection
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.node.name
+            - k8s.deployment.name
+            - k8s.statefulset.name
+            - k8s.daemonset.name
+            - k8s.job.name
+            - k8s.cronjob.name
+            - k8s.container.name
+      {{- end }}
+      {{- if lt (float64 $t.samplingPercentage) 100.0 }}
+      probabilistic_sampler:
+        sampling_percentage: {{ $t.samplingPercentage }}
+      {{- end }}
+      resource/cluster:
+        attributes:
+        - key: "environment"
+          value: {{ required "Set .Values.environment (e.g. --set environment=prod)" .Values.environment | quote }}
+          action: insert
+      batch:
+        send_batch_size: {{ $t.batch.sendBatchSize }}
+        send_batch_max_size: {{ $t.batch.sendBatchMaxSize }}
+        timeout: {{ $t.batch.timeout }}
+
+    exporters:
+      {{- include "log-metrics.exporter" (dict "root" . "signal" "traces") | nindent 6 }}
+      {{- if $t.debugExporter }}
+      debug: {}
+      {{- end }}
+
+    service:
+      extensions:
+      {{- if .Values.otlp.basicAuth }}
+      - basicauth/client
+      {{- end }}
+      - health_check
+      pipelines:
+        traces:
+          receivers:
+          - otlp
+          processors:
+          - memory_limiter
+          {{- if $t.k8sAttributes.enabled }}
+          - k8sattributes
+          {{- end }}
+          {{- if lt (float64 $t.samplingPercentage) 100.0 }}
+          - probabilistic_sampler
+          {{- end }}
+          - resource/cluster
+          - batch
+          exporters:
+          - otlphttp/traces
+          {{- if $t.debugExporter }}
+          - debug
+          {{- end }}
+{{- end }}

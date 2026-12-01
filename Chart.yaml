@@ -1,11 +1,12 @@
 apiVersion: v2
 name: log-metrics-collector
 description: >-
-  Cluster logs & metrics collection: OpenTelemetry daemonset collector plus a
-  standalone TargetAllocator CR, with RBAC and non-automounted, projected
+  Cluster logs, metrics & traces collection: OpenTelemetry daemonset collector
+  (logs + metrics) plus a standalone TargetAllocator CR, and a traces collector
+  (deployment, OTLP receivers), with RBAC and non-automounted, projected
   service account tokens.
 type: application
-version: 0.1.0
+version: 0.2.0
 # Minimum opentelemetry-operator version this chart is written against.
 # The standalone TargetAllocator CRD (opentelemetry.io/v1alpha1) must be
 # installed and reconciled by the operator.

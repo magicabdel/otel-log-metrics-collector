@@ -1,0 +1,51 @@
+{{- if .Values.tracesCollector.enabled }}
+{{- if .Values.serviceAccounts.tracesCollector.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccounts.tracesCollector.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+automountServiceAccountToken: {{ .Values.serviceAccounts.tracesCollector.automountToken }}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- if and .Values.rbac.create .Values.tracesCollector.k8sAttributes.enabled }}
+---
+# k8sattributes: read-only access to pods / namespaces / replicasets (owner lookup).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Values.serviceAccounts.tracesCollector.name }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [pods, namespaces, nodes]
+  verbs: [get, watch, list]
+- apiGroups: [apps]
+  resources: [replicasets, deployments, statefulsets, daemonsets]
+  verbs: [get, watch, list]
+- apiGroups: [batch]
+  resources: [jobs, cronjobs]
+  verbs: [get, watch, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Values.serviceAccounts.tracesCollector.name }}
+  labels:
+    {{- include "log-metrics.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.serviceAccounts.tracesCollector.name }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: ClusterRole
+  name: {{ .Values.serviceAccounts.tracesCollector.name }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}

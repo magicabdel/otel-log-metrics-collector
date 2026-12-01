@@ -2,18 +2,42 @@
 # telemetry. REQUIRED - the chart refuses to render without it.
 environment: ""
 
+# -- Backends receiving the telemetry, one OTLP/HTTP endpoint per signal. Defaults
+# point at the monitoring stack (Loki / Mimir / Tempo) in namespace "observability".
+# The otlphttp exporter appends the signal path: /v1/logs, /v1/metrics, /v1/traces.
+# IGNORED in single-endpoint mode (otlp.endpoint or otlp.existingSecret set).
+backends:
+  logs:
+    # Loki native OTLP endpoint (Loki >= 3.0)
+    endpoint: http://loki.observability.svc.cluster.local:3100/otlp
+    # -- Extra HTTP headers, e.g. {X-Scope-OrgID: tenant} for multi-tenant Loki.
+    headers: {}
+  metrics:
+    # Mimir distributor OTLP endpoint. With the monitoring stack in volumes-only mode
+    # (no Mimir), use Prometheus instead: http://kps-prometheus.observability.svc.cluster.local:9090/api/v1/otlp
+    # (requires Prometheus' OTLP receiver to be enabled).
+    endpoint: http://mimir-distributor.observability.svc.cluster.local:8080/otlp
+    headers: {}
+  traces:
+    # Tempo OTLP/HTTP receiver
+    endpoint: http://tempo.observability.svc.cluster.local:4318
+    headers: {}
+
 otlp:
-  # -- Use an existing secret containing OTLP_ENDPOINT (+ OTLP_USERNAME /
+  # -- SINGLE-ENDPOINT MODE (legacy): when existingSecret or endpoint is set, ALL
+  # signals go to this one OTLP endpoint and `backends` is ignored.
+  # Use an existing secret containing OTLP_ENDPOINT (+ OTLP_USERNAME /
   # OTLP_PASSWORD when basicAuth is true). Takes precedence over the inline
   # values below. RECOMMENDED in production - values files tend to end up in
   # git, and inline credentials are also stored in the Helm release secret.
   existingSecret: ""
   # -- OTLP endpoint URL; when existingSecret is empty the chart creates a
-  # secret from these inline values. REQUIRED unless existingSecret is set.
+  # secret from these inline values. Empty (default) = per-signal `backends`.
   endpoint: ""
-  # -- Authenticate with basic auth. When false, no username/password is
-  # needed and telemetry is sent unauthenticated (e.g. in-cluster or
-  # mTLS-fronted endpoints).
+  # -- Authenticate with basic auth (applies to every exporter, both modes). When
+  # false, no username/password is needed and telemetry is sent unauthenticated
+  # (e.g. in-cluster or mTLS-fronted endpoints). Credentials come from
+  # existingSecret (OTLP_USERNAME / OTLP_PASSWORD) or the inline values below.
   basicAuth: false
   username: ""
   password: ""
@@ -29,6 +53,12 @@ rbac:
   create: true
 
 serviceAccounts:
+  tracesCollector:
+    create: true
+    name: traces-collector
+    # -- Same as collector: a short-lived bound token is projected instead
+    # (needed by the k8sattributes processor).
+    automountToken: false
   collector:
     create: true
     name: logs-metrics-collector
@@ -130,3 +160,54 @@ targetAllocator:
       memory: 3000Mi
   nodeSelector: {}
   tolerations: []
+
+# -- Traces collector: receives OTLP traces from applications and forwards them to
+# backends.traces (Tempo). Deployment + Service created by the operator:
+#   <name>-collector.<namespace>.svc:4317 (gRPC) / :4318 (HTTP)
+tracesCollector:
+  enabled: true
+  name: otel-traces
+  mode: deployment
+  replicas: 2
+  # -- Horizontal autoscaling (operator-managed HPA). Empty = fixed replicas.
+  autoscaler: {}
+    # minReplicas: 2
+    # maxReplicas: 6
+    # targetCPUUtilization: 70
+  # -- Same contrib image as the daemonset collector (k8sattributes is contrib-only).
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.158.0
+  imagePullPolicy: ""
+  securityContext: {}
+  podSecurityContext: {}
+  priorityClassName: ""
+  memoryLimitMib: 1000
+  gomemlimitRatio: 0.8
+  resources:
+    requests:
+      memory: 300Mi
+      cpu: 100m
+  podDisruptionBudget:
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  # -- Receivers exposed to the applications.
+  receivers:
+    otlp:
+      grpc:
+        enabled: true
+        endpoint: 0.0.0.0:4317
+      http:
+        enabled: true
+        endpoint: 0.0.0.0:4318
+  # -- Enrich spans with k8s metadata (namespace, pod, deployment...) from the
+  # sender's pod IP. Uses the traces-collector SA + the collector ClusterRole.
+  k8sAttributes:
+    enabled: true
+  # -- Optional head sampling (0-100). 100 = keep everything (no sampler).
+  samplingPercentage: 100
+  batch:
+    sendBatchSize: 8192
+    sendBatchMaxSize: 16384
+    timeout: 1s
+  debugExporter: false
+

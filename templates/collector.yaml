@@ -13,23 +13,7 @@ spec:
   env:
     - name: GOMEMLIMIT
       value: "{{ int (mulf (float64 .Values.collector.memoryLimitMib) .Values.collector.gomemlimitRatio) }}MiB"
-    - name: OTLP_ENDPOINT
-      valueFrom:
-        secretKeyRef:
-          name: {{ include "log-metrics.otlpSecretName" . }}
-          key: OTLP_ENDPOINT
-    {{- if .Values.otlp.basicAuth }}
-    - name: OTLP_USERNAME
-      valueFrom:
-        secretKeyRef:
-          name: {{ include "log-metrics.otlpSecretName" . }}
-          key: OTLP_USERNAME
-    - name: OTLP_PASSWORD
-      valueFrom:
-        secretKeyRef:
-          name: {{ include "log-metrics.otlpSecretName" . }}
-          key: OTLP_PASSWORD
-    {{- end }}
+    {{- include "log-metrics.otlpEnv" . | nindent 4 }}
     - name: K8S_NODE_NAME
       valueFrom:
         fieldRef:
@@ -110,12 +94,7 @@ spec:
     extensions:
       health_check:
         endpoint: 0.0.0.0:13133
-      {{- if .Values.otlp.basicAuth }}
-      basicauth/client:
-        client_auth:
-          username: "${OTLP_USERNAME}"
-          password: "${OTLP_PASSWORD}"
-      {{- end }}
+      {{- include "log-metrics.basicAuthExtension" . | nindent 6 }}
 
     receivers:
       {{- if .Values.collector.hostMetrics.enabled }}
@@ -251,12 +230,10 @@ spec:
       {{- end }}
 
     exporters:
-      otlphttp:
-        endpoint: "${OTLP_ENDPOINT}"
-        {{- if .Values.otlp.basicAuth }}
-        auth:
-          authenticator: basicauth/client
-        {{- end }}
+      {{- if .Values.collector.logsCollection.enabled }}
+      {{- include "log-metrics.exporter" (dict "root" . "signal" "logs") | nindent 6 }}
+      {{- end }}
+      {{- include "log-metrics.exporter" (dict "root" . "signal" "metrics") | nindent 6 }}
       {{- if .Values.collector.debugExporter }}
       debug: {}
       {{- end }}
@@ -271,7 +248,7 @@ spec:
         {{- if .Values.collector.logsCollection.enabled }}
         logs:
           exporters:
-          - otlphttp
+          - otlphttp/logs
           {{- if .Values.collector.debugExporter }}
           - debug
           {{- end }}
@@ -285,7 +262,7 @@ spec:
         {{- end }}
         metrics:
           exporters:
-          - otlphttp
+          - otlphttp/metrics
           {{- if .Values.collector.debugExporter }}
           - debug
           {{- end }}
@@ -297,7 +274,7 @@ spec:
           - prometheus
         metrics/2:
           exporters:
-          - otlphttp
+          - otlphttp/metrics
           {{- if .Values.collector.debugExporter }}
           - debug
           {{- end }}
